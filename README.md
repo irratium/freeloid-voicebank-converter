@@ -20,10 +20,12 @@ One Freeloid-compatible ZIP is produced per voicebank:
     ├── <name>.ddb
     ├── <name>.ddi
     ├── <name>.vvd
-    └── optional icon/portrait images
+    ├── optional icon/portrait images
+    └── breaths/*.wav (breath audio files, if present)
 ```
 
 - `name` and `id` come from `.vvd` (`VOICENAME` / `VOICEIDSTR`), with filename/folder fallbacks.
+- Breath audio files (`.wav`, `.flac`, `.aif`, `.aiff`, `.ogg`) found in the installer or next to it are preserved under `breaths/`.
 - `voicebank.json` tells Freeloid the bank name, ID, files, and artwork paths.
 - Only voicebank files, selected artwork, and `voicebank.json` are included.
 

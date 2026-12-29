@@ -527,6 +527,19 @@ fn is_image_attachment(rel: &str) -> bool {
     )
 }
 
+fn is_audio_attachment(rel: &str) -> bool {
+    let ext = Path::new(rel)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(ext.as_str(), "wav" | "flac" | "aif" | "aiff" | "ogg")
+}
+
+fn is_bank_extra(rel: &str) -> bool {
+    is_image_attachment(rel) || is_audio_attachment(rel)
+}
+
 fn decode_vvd_text(path: &Path) -> Option<String> {
     let bytes = fs::read(path).ok()?;
     let decoded: Vec<u8> = bytes.into_iter().map(|b| b ^ 0x1a).collect();
@@ -979,7 +992,7 @@ fn write_bank_archive(
     out_dir: &Path,
     bank: &Bank,
     core_files: &[ExtractedEntry],
-    art_pool: &[ExtractedEntry],
+    extra_pool: &[ExtractedEntry],
 ) -> Result<(), String> {
     let has_ddb = core_files
         .iter()
@@ -1030,14 +1043,14 @@ fn write_bank_archive(
     }
     let ddb_name = ddb_name.ok_or_else(|| "missing ddb".to_string())?;
     let ddi_name = ddi_name.ok_or_else(|| "missing ddi".to_string())?;
-    let (icon_idx, portrait_idx) = select_artwork(art_pool);
+    let (icon_idx, portrait_idx) = select_artwork(extra_pool);
     let mut selected_names: std::collections::HashMap<usize, String> =
         std::collections::HashMap::new();
     for idx in [icon_idx, portrait_idx].into_iter().flatten() {
         if selected_names.contains_key(&idx) {
             continue;
         }
-        let candidate = &art_pool[idx];
+        let candidate = &extra_pool[idx];
         let name = unique_entry_name(&candidate.rel, &mut used);
         let arc_path = format!("{}/{}", folder, name);
         zw.add_file(&arc_path, &candidate.src)
@@ -1046,6 +1059,17 @@ fn write_bank_archive(
     }
     let icon_name = icon_idx.and_then(|idx| selected_names.get(&idx).cloned());
     let portrait_name = portrait_idx.and_then(|idx| selected_names.get(&idx).cloned());
+    let mut breath_files: Vec<&ExtractedEntry> = extra_pool
+        .iter()
+        .filter(|entry| is_audio_attachment(&entry.rel))
+        .collect();
+    breath_files.sort_by(|a, b| a.rel.cmp(&b.rel));
+    for entry in breath_files {
+        let name = unique_entry_name(&entry.rel, &mut used);
+        let arc_path = format!("{}/breaths/{}", folder, name);
+        zw.add_file(&arc_path, &entry.src)
+            .map_err(|er| format!("add {}: {er}", arc_path))?;
+    }
     let json = build_voicebank_json(
         bank,
         &ddb_name,
@@ -1101,6 +1125,16 @@ fn process_freearc_bundle(
     }
     let mut banks_and_idxs = discover_banks_from_files(&entries)?;
     let all_banks: Vec<Bank> = banks_and_idxs.iter().map(|(b, _)| b.clone()).collect();
+    let bank_entry_idxs: std::collections::HashSet<usize> = banks_and_idxs
+        .iter()
+        .flat_map(|(_, idxs)| idxs.iter().copied())
+        .collect();
+    let mut outer_extras: Vec<ExtractedEntry> = entries
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| !bank_entry_idxs.contains(idx))
+        .map(|(_, entry)| entry.clone())
+        .collect();
     let mut all_paths = Vec::new();
     let skip = if opts.out_dir.starts_with(bundle_root) {
         Some(opts.out_dir.as_path())
@@ -1108,14 +1142,17 @@ fn process_freearc_bundle(
         None
     };
     walk_files(bundle_root, skip, &mut all_paths)?;
-    let mut outer_extras: Vec<ExtractedEntry> = Vec::new();
     for p in all_paths {
         let rel = p
             .strip_prefix(bundle_root)
             .unwrap_or(&p)
             .to_string_lossy()
             .replace('\\', "/");
-        if is_allowed_attachment(&rel) {
+        if is_allowed_attachment(&rel)
+            && !outer_extras
+                .iter()
+                .any(|entry| entry.rel.eq_ignore_ascii_case(&rel))
+        {
             outer_extras.push(ExtractedEntry { src: p, rel });
         }
     }
@@ -1132,7 +1169,7 @@ fn process_freearc_bundle(
     }
     for (bi, (bank, vb_idxs)) in banks_and_idxs.drain(..).enumerate() {
         let mut core = Vec::new();
-        let mut art_pool = Vec::new();
+        let mut extra_pool = Vec::new();
         for idx in vb_idxs {
             let e = &entries[idx];
             let ext = Path::new(&e.rel)
@@ -1142,17 +1179,17 @@ fn process_freearc_bundle(
                 .to_ascii_lowercase();
             if matches!(ext.as_str(), "ddb" | "ddi" | "vvd") {
                 core.push(e.clone());
-            } else if is_image_attachment(&e.rel) {
-                art_pool.push(e.clone());
+            } else if is_bank_extra(&e.rel) {
+                extra_pool.push(e.clone());
             }
         }
         for &(ei, _shared) in &bank_extra_idx[bi] {
             let e = &outer_extras[ei];
-            if is_image_attachment(&e.rel) {
-                art_pool.push(e.clone());
+            if is_bank_extra(&e.rel) {
+                extra_pool.push(e.clone());
             }
         }
-        write_bank_archive(&opts.out_dir, &bank, &core, &art_pool)?;
+        write_bank_archive(&opts.out_dir, &bank, &core, &extra_pool)?;
     }
     Ok(())
 }
@@ -1264,7 +1301,7 @@ fn process_inno_bundle(
     }
     for (bi, (bank, vb_idxs)) in banks_and_idxs.drain(..).enumerate() {
         let mut core = Vec::new();
-        let mut art_pool = Vec::new();
+        let mut extra_pool = Vec::new();
         for idx in vb_idxs {
             let e = &entries[idx];
             let ext = Path::new(&e.rel)
@@ -1274,17 +1311,17 @@ fn process_inno_bundle(
                 .to_ascii_lowercase();
             if matches!(ext.as_str(), "ddb" | "ddi" | "vvd") {
                 core.push(e.clone());
-            } else if is_image_attachment(&e.rel) {
-                art_pool.push(e.clone());
+            } else if is_bank_extra(&e.rel) {
+                extra_pool.push(e.clone());
             }
         }
         for &(ei, _shared) in &bank_extra_idx[bi] {
             let e = &extras[ei];
-            if is_image_attachment(&e.rel) {
-                art_pool.push(e.clone());
+            if is_bank_extra(&e.rel) {
+                extra_pool.push(e.clone());
             }
         }
-        write_bank_archive(&opts.out_dir, &bank, &core, &art_pool)?;
+        write_bank_archive(&opts.out_dir, &bank, &core, &extra_pool)?;
     }
     Ok(())
 }
@@ -1365,6 +1402,76 @@ mod tests {
         assert!(json.contains(r#""name": "RIN_SP""#));
         assert!(json.contains(r#""icon": "wizard_image.bmp""#));
         assert!(json.contains(r#""portrait": "wizard_image.bmp""#));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn writes_clean_v4_archive_with_breaths() {
+        let root = test_dir("breaths");
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+        let ddb = src.join("CV_RIN.ddb");
+        let ddi = src.join("CV_RIN.ddi");
+        let vvd = src.join("CV_RIN.vvd");
+        let breath = src.join("RIN_V4X_Power_br01.wav");
+        let breath2 = src.join("RIN_V4X_Warm_br01.wav");
+        let wizard = src.join("wizard_image.bmp");
+        for (path, bytes) in [
+            (&ddb, b"DDB".as_slice()),
+            (&ddi, b"DDI".as_slice()),
+            (&vvd, b"VVD".as_slice()),
+            (&breath, b"RIFFWAVE".as_slice()),
+            (&breath2, b"RIFFWAVE".as_slice()),
+            (&wizard, &bmp_header(164, 314)),
+        ] {
+            fs::write(path, bytes).unwrap();
+        }
+        let bank = Bank {
+            name: "RIN_SP".into(),
+            stem: "CV_RIN".into(),
+            id: "BCNFC323LB2LZCD4".into(),
+        };
+        let core = vec![
+            ExtractedEntry {
+                src: ddb,
+                rel: "RIN_SP/CV_RIN.ddb".into(),
+            },
+            ExtractedEntry {
+                src: ddi,
+                rel: "RIN_SP/CV_RIN.ddi".into(),
+            },
+            ExtractedEntry {
+                src: vvd,
+                rel: "RIN_SP/CV_RIN.vvd".into(),
+            },
+        ];
+        let extras = vec![
+            ExtractedEntry {
+                src: wizard,
+                rel: "Wav_Breaths/wizard_image.bmp".into(),
+            },
+            ExtractedEntry {
+                src: breath,
+                rel: "Wav_Breaths/RIN_V4X_Power/RIN_V4X_Power_br01.wav".into(),
+            },
+            ExtractedEntry {
+                src: breath2,
+                rel: "Wav_Breaths/RIN_V4X_Warm/RIN_V4X_Warm_br01.wav".into(),
+            },
+        ];
+        let out = root.join("out");
+        fs::create_dir_all(&out).unwrap();
+        write_bank_archive(&out, &bank, &core, &extras).unwrap();
+        let archive_path = out.join("RIN_SP__BCNFC323LB2LZCD4.zip");
+        let file = File::open(&archive_path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let names: Vec<String> = (0..archive.len())
+            .map(|i| archive.by_index(i).unwrap().name().to_owned())
+            .collect();
+        assert!(names.contains(&"RIN_SP/voicebank.json".to_string()));
+        assert!(names.contains(&"RIN_SP/breaths/RIN_V4X_Power_br01.wav".to_string()));
+        assert!(names.contains(&"RIN_SP/breaths/RIN_V4X_Warm_br01.wav".to_string()));
+        assert!(names.contains(&"RIN_SP/wizard_image.bmp".to_string()));
         let _ = fs::remove_dir_all(&root);
     }
 }
