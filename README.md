@@ -1,53 +1,32 @@
 # voicebank-installer-converter
 
-Отдельный Rust-проект (внутри `vocaloid4`), который конвертирует
-инсталляторы голосовых банков VOCALOID4 в ZIP-архивы по одному на каждый
-голосовой банк.
+Converts VOCALOID4 voicebank installers into clean, ready-to-import ZIP archives.
 
-## Что поддерживается
+## Supported inputs
 
-- **Обычные V4-инсталляторы**: Inno Setup-обёртка (`*.exe`, версии 5.5.x) +
-  FreeArc-архив `setup.bin` + дополнительные файлы рядом (дыхания WAV,
-  readme, Lua, JobPlugin, словари, мануалы и т.п.).
-  - `setup.bin` распаковывается нативно на Rust: парсер FreeArc-структуры,
-    потоковые фильтры `lzma`, `dict`, `delta`, `exe` (BCJ x86), `storing`,
-    проверка CRC32 каждого файла.
-  - Если в одном `setup.bin` несколько банков, на выходе будет несколько
-    ZIP-архивов; дополнительные файлы раскладываются по банкам по имени/ID
-    (общие файлы попадают в каждый архив).
-- **Inno Setup payload-инсталляторы** (`setup.exe` + `setup-*.bin` или
-  одни exe с встроенным payload, например Xin Hua V4 Chinese / PIAPRO pack):
-  извлечение через `innoextract`. Для Inno Setup 6.3 нужен свежий
-  `innoextract` (1.10-dev); если в репозитории есть
-  `research/inno_test/innoextract-master/build/innoextract`, он берётся
-  автоматически.
-- Вход может быть:
-  - `.rar` / `.zip` / `.7z` с инсталлятором внутри (распаковка через `7z`);
-  - уже распакованной папкой инсталлятора;
-  - папкой, в которой лежит несколько архивов/инсталляторов (обработает
-    все по очереди).
+- VOCALOID4 FreeArc bundles (`setup.bin` + installer/wrapper files)
+- Inno Setup payload installers (requires `innoextract`)
+- `.rar`, `.zip`, and `.7z` archives containing an installer (requires `7z`)
+- Extracted installer directories
+- Directories containing multiple installers/archives
 
-## Выход
+A single installer may contain multiple voicebanks; one ZIP is produced per voicebank.
 
-Для каждого банка создаётся чистый `<Имя>__<ID>.zip`:
+## Output format
 
 ```text
-<Имя>/
-  voicebank.json
-  <stem>.ddb
-  <stem>.ddi
-  <stem>.vvd
-  <icon/portrait images, если найдены>
+<VoiceName>__<ID>.zip
+└── <VoiceName>/
+    ├── voicebank.json
+    ├── <name>.ddb
+    ├── <name>.ddi
+    ├── <name>.vvd
+    └── optional icon/portrait images
 ```
 
-- Имя банка берётся из `.vvd` (`VOICENAME`, например `RIN_SP` или
-  `RIN_V4X_Warm`), fallback — stem `.ddi`.
-- `ID` берётся из `.vvd` (`VOICEIDSTR`), fallback — имя папки банка.
-- В ZIP попадают только файлы банка (`.ddb`, `.ddi`, `.vvd`), выбранные
-  портрет/иконка и `voicebank.json`; `extras/tmp`, лицензии, readme и прочий
-  мусор установщика не сохраняются.
-- `voicebank.json` — небольшой файл с именем, ID, относительными путями к
-  файлам банка и картинкам:
+Only voicebank files, selected artwork, and `voicebank.json` are included. Installer junk such as `extras/tmp`, readmes, and license files is omitted.
+
+`voicebank.json`:
 
 ```json
 {
@@ -63,50 +42,38 @@
 }
 ```
 
-- Картинки выбираются из изображений установщика/дополнительных файлов:
-  по имени (`icon`/`logo`/`avatar`, `portrait`/`standing`/`character`/`wizard`)
-  и пропорциям (квадрат — иконка, вертикальная — портрет). Если найден только
-  один тип картинки, он записывается и как `icon`, и как `portrait`; Freeloid
-  сам делает квадратную иконку и обрезанный портрет.
-- ZIP пишется методом `store` (без пережатия) — быстро и побитово сохраняет
-  содержимое файлов; большие DDB не пережимаются повторно.
+- `name` and `id` are read from `.vvd` (`VOICENAME` / `VOICEIDSTR`), with filename/directory fallbacks.
+- `icon` and `portrait` point to artwork found in the installer when available. If only one image is found, it is used for both fields.
+- ZIP entries are stored uncompressed for speed and to preserve the original files bit-for-bit.
 
-## Сборка
+## Requirements
 
-Нужны:
+- Rust toolchain (`cargo`)
+- `liblzma`
+- `7z` in `PATH` for outer `.rar`/`.zip`/`.7z` archives (optional if inputs are already extracted)
+- `innoextract` for Inno Setup payload installers
 
-- Rust (`cargo`);
-- системная `liblzma` (заголовок/библиотека, на Linux обычно пакет `xz`/`xz-devel`);
-- `7z` в PATH (или `--7z <path>`) для распаковки внешних `.rar/.zip/.7z`;
-- `innoextract` (или `--innoextract <path>`) только для payload-инсталляторов.
+## Build
 
 ```bash
-cd voicebank-installer-converter
 cargo build --release --offline
 ```
 
-## Использование
+## Usage
 
 ```bash
-./target/release/voicebank-installer-converter -o out /path/to/AZUKI.rar
-./target/release/voicebank-installer-converter -o out /path/to/extracted_installer_dir
-./target/release/voicebank-installer-converter -o out /path/to/folder_with_many_archives
+voicebank-installer-converter -o out /path/to/installer_or_archive
+voicebank-installer-converter -o out /path/to/extracted_installer_dir
 ```
 
-Опции:
+Options:
 
-- `-o, --out <DIR>` — папка результатов (по умолчанию `./voicebank_archives`);
-- `--keep-temp` — не удалять временные папки (для отладки);
-- `--7z <PATH>` — путь к `7z`;
-- `--innoextract <PATH>` — путь к `innoextract`.
+- `-o, --out <DIR>` — output directory (default: `./voicebank_archives`)
+- `--keep-temp` — keep temporary directories for debugging
+- `--7z <PATH>` — path to `7z`
+- `--innoextract <PATH>` — path to `innoextract`
 
-Временные каталоги создаются внутри output-папки как `.tmp-*` и удаляются
-автоматически после обработки каждого входа (в том числе при ошибке).
+## Limitations
 
-## Ограничения
-
-- Проприетарные InstallShield/MSI/CAB-пакеты (например внутренний
-  `MIKU V4X Installer` в `HATSUNE MIKU V4X.zip`) не разбираются — это не
-  FreeArc/Inno Setup payload.
-- Неподдерживаемые методы сжатия FreeArc (если встретятся вне `lzma`,
-  `dict`, `delta`, `exe`, `storing`) вернут явную ошибку.
+- InstallShield, MSI, and CAB packages are not supported.
+- Unsupported FreeArc compression methods fail with an explicit error.
