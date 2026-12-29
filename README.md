@@ -1,6 +1,6 @@
 # Freeloid Voicebank Converter
 
-Converts VOCALOID4 and VOCALOID7 voicebank installers into clean ZIP archives compatible with Freeloid.
+Converts VOCALOID4 and VOCALOID7 voicebank installers into clean archives compatible with Freeloid.
 
 ## Freeloid-compatible formats
 
@@ -11,10 +11,10 @@ Converts VOCALOID4 and VOCALOID7 voicebank installers into clean ZIP archives co
 - `.rar`, `.zip`, and `.7z` archives containing an installer (requires `7z`)
 - Extracted installer directories or directories with multiple installers
 
-One Freeloid-compatible ZIP is produced per voicebank:
+One Freeloid-compatible `.tar.xz` archive is produced per voicebank:
 
 ```text
-<VoiceName>__<ID>.zip
+<VoiceName>__<ID>.tar.xz
 └── <VoiceName>/
     ├── voicebank.json
     ├── <name>.ddb
@@ -27,7 +27,8 @@ One Freeloid-compatible ZIP is produced per voicebank:
 - `name` and `id` come from `.vvd` (`VOICENAME` / `VOICEIDSTR`), with filename/folder fallbacks.
 - Breath audio files (`.wav`, `.flac`, `.aif`, `.aiff`, `.ogg`) found in the installer or next to it are preserved under `breaths/`.
 - `voicebank.json` tells Freeloid the bank name, ID, files, and artwork paths.
-- Only voicebank files, selected artwork, and `voicebank.json` are included.
+- The archive is a `.tar.xz` LZMA2-compressed tarball. The converter uses the system C `liblzma` for XZ compression and FreeArc LZMA decompression.
+- Only voicebank files, selected artwork, breath files, and `voicebank.json` are included.
 
 ### VOCALOID7 (`v7`)
 
@@ -54,7 +55,7 @@ One Freeloid-compatible ZIP is produced per voicebank:
 ## Requirements
 
 - Rust toolchain (`cargo`)
-- `liblzma` (Linux package such as `xz` / `xz-devel`)
+- `liblzma` (Linux packages `xz` / `xz-devel`, runtime `liblzma5`)
 - `7z` in `PATH` for V4 outer `.rar`/`.zip`/`.7z` inputs
 - `innoextract` for V4 Inno Setup payload installers
 
@@ -87,4 +88,4 @@ V7 options:
 ## Limitations
 
 - V4: InstallShield/MSI/CAB packages and unsupported FreeArc compression methods are rejected with an explicit error.
-- V7: split or obfuscated InstallShield files are not supported.
+- V7: outputs ZIP; split or obfuscated InstallShield files are not supported.

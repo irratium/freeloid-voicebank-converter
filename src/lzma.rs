@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::ptr;
 
 const LZMA_FILTER_LZMA1: u64 = 0x4000_0000_0000_0001;
@@ -64,6 +64,9 @@ struct LzmaOptionsLzma {
 #[link(name = "lzma")]
 extern "C" {
     fn lzma_raw_decoder(strm: *mut LzmaStream, filters: *const LzmaFilter) -> i32;
+    #[cfg(test)]
+    fn lzma_stream_decoder(strm: *mut LzmaStream, memlimit: u64, flags: u32) -> i32;
+    fn lzma_easy_encoder(strm: *mut LzmaStream, preset: u32, check: i32) -> i32;
     fn lzma_code(strm: *mut LzmaStream, action: i32) -> i32;
     fn lzma_end(strm: *mut LzmaStream);
 }
@@ -265,5 +268,216 @@ impl<R: Read> Drop for LzmaRawReader<R> {
             }
         }
         let _ = &self.opts;
+    }
+}
+
+const LZMA_RUN: i32 = 0;
+const LZMA_FINISH: i32 = 3;
+const LZMA_STREAM_END: i32 = 1;
+const LZMA_CHECK_CRC64: i32 = 4;
+
+#[cfg(test)]
+pub struct XzReader<R: Read> {
+    inner: R,
+    strm: Box<LzmaStream>,
+    inbuf: Box<[u8]>,
+    eof_in: bool,
+    done: bool,
+    initialized: bool,
+}
+
+#[cfg(test)]
+impl<R: Read> XzReader<R> {
+    pub fn new(inner: R) -> io::Result<Self> {
+        let mut strm = Box::new(unsafe { std::mem::zeroed::<LzmaStream>() });
+        let ret = unsafe { lzma_stream_decoder(&mut *strm, u64::MAX, 0) };
+        if ret != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("lzma_stream_decoder failed: {ret}"),
+            ));
+        }
+        Ok(Self {
+            inner,
+            strm,
+            inbuf: vec![0u8; 256 * 1024].into_boxed_slice(),
+            eof_in: false,
+            done: false,
+            initialized: true,
+        })
+    }
+}
+
+#[cfg(test)]
+impl<R: Read> Read for XzReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.done || out.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            if self.strm.avail_in == 0 && !self.eof_in {
+                let n = self.inner.read(&mut self.inbuf)?;
+                if n == 0 {
+                    self.eof_in = true;
+                } else {
+                    self.strm.next_in = self.inbuf.as_ptr();
+                    self.strm.avail_in = n;
+                }
+            }
+            self.strm.next_out = out.as_mut_ptr();
+            self.strm.avail_out = out.len();
+            let action = if self.eof_in { LZMA_FINISH } else { LZMA_RUN };
+            let ret = unsafe { lzma_code(&mut *self.strm, action) };
+            let produced = out.len() - self.strm.avail_out;
+            if ret == 0 {
+                if produced > 0 {
+                    return Ok(produced);
+                }
+                if self.eof_in && self.strm.avail_in == 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "truncated xz stream",
+                    ));
+                }
+                continue;
+            } else if ret == LZMA_STREAM_END {
+                self.done = true;
+                return Ok(produced);
+            } else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("xz decode error {ret}"),
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl<R: Read> Drop for XzReader<R> {
+    fn drop(&mut self) {
+        if self.initialized {
+            unsafe {
+                lzma_end(&mut *self.strm);
+            }
+        }
+    }
+}
+
+pub struct XzWriter<W: Write> {
+    inner: Option<W>,
+    strm: Box<LzmaStream>,
+    out: Vec<u8>,
+    ended: bool,
+}
+
+impl<W: Write> XzWriter<W> {
+    pub fn new(inner: W, preset: u32) -> io::Result<Self> {
+        let mut strm = Box::new(unsafe { std::mem::zeroed::<LzmaStream>() });
+        let ret = unsafe { lzma_easy_encoder(&mut *strm, preset, LZMA_CHECK_CRC64) };
+        if ret != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("lzma_easy_encoder failed: {ret}"),
+            ));
+        }
+        Ok(Self {
+            inner: Some(inner),
+            strm,
+            out: vec![0u8; 256 * 1024],
+            ended: false,
+        })
+    }
+
+    pub fn finish(mut self) -> io::Result<W> {
+        loop {
+            self.strm.next_in = ptr::null();
+            self.strm.avail_in = 0;
+            self.strm.next_out = self.out.as_mut_ptr();
+            self.strm.avail_out = self.out.len();
+            let ret = unsafe { lzma_code(&mut *self.strm, LZMA_FINISH) };
+            let produced = self.out.len() - self.strm.avail_out;
+            if produced > 0 {
+                self.inner
+                    .as_mut()
+                    .expect("xz writer closed")
+                    .write_all(&self.out[..produced])?;
+            }
+            if ret == LZMA_STREAM_END {
+                break;
+            }
+            if ret != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("xz encode error {ret}"),
+                ));
+            }
+        }
+        self.ended = true;
+        unsafe {
+            lzma_end(&mut *self.strm);
+        }
+        let mut inner = self.inner.take().expect("xz writer closed");
+        inner.flush()?;
+        Ok(inner)
+    }
+}
+
+impl<W: Write> Write for XzWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.ended || self.inner.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "xz writer is finished",
+            ));
+        }
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        self.strm.next_in = buf.as_ptr();
+        self.strm.avail_in = buf.len();
+        while self.strm.avail_in > 0 {
+            self.strm.next_out = self.out.as_mut_ptr();
+            self.strm.avail_out = self.out.len();
+            let ret = unsafe { lzma_code(&mut *self.strm, LZMA_RUN) };
+            let produced = self.out.len() - self.strm.avail_out;
+            if produced > 0 {
+                self.inner
+                    .as_mut()
+                    .expect("xz writer closed")
+                    .write_all(&self.out[..produced])?;
+            }
+            if ret != 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("xz encode error {ret}"),
+                ));
+            }
+            if produced == 0 && self.strm.avail_in > 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "xz encoder made no progress",
+                ));
+            }
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(inner) = self.inner.as_mut() {
+            inner.flush()
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl<W: Write> Drop for XzWriter<W> {
+    fn drop(&mut self) {
+        if !self.ended {
+            unsafe {
+                lzma_end(&mut *self.strm);
+            }
+        }
     }
 }

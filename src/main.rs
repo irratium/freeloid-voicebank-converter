@@ -3,9 +3,8 @@ mod filters;
 mod freearc;
 mod json;
 mod lzma;
-mod sha256;
+mod tarxz;
 mod v7;
-mod zipw;
 
 use std::fs::{self, File};
 use std::io::Read;
@@ -15,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use freearc::FaArchive;
 use json::Json;
-use zipw::ZipWriter;
+use tarxz::TarXzWriter;
 
 static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -88,12 +87,13 @@ fn main() {
 fn usage() -> String {
     format!(
         r#"freeloid-voicebank-converter {}
-Convert VOCALOID4 and VOCALOID7 voicebank installers into Freeloid-compatible ZIP archives.
+Convert VOCALOID4 and VOCALOID7 voicebank installers into Freeloid-compatible archives.
 
 Usage:
   freeloid-voicebank-converter v4 [OPTIONS] <INPUT>...
   freeloid-voicebank-converter v7 [OPTIONS] <INPUT.exe|zip> <OUTPUT.zip>
 
+V4 produces .tar.xz archives; V7 produces .zip archives.
 Run `freeloid-voicebank-converter v4 --help` or `v7 --help` for options.
 
 Note: VOCALOID7.vtmg is not bundled. Obtain it separately and pass it with
@@ -174,7 +174,7 @@ fn run_v4(args: &[String]) -> Result<(), String> {
 fn v4_usage() -> String {
     format!(
         r#"freeloid-voicebank-converter {}
-Convert VOCALOID4 voicebank installers into clean per-voicebank ZIP archives.
+Convert VOCALOID4 voicebank installers into clean per-voicebank .tar.xz archives.
 
 Usage: freeloid-voicebank-converter v4 [OPTIONS] <INPUT>...
   <INPUT> can be an installer/archive (.rar/.zip/.7z), an extracted
@@ -1011,16 +1011,14 @@ fn write_bank_archive(
         bank.id,
         out_path.display()
     );
-    let mut zw =
-        ZipWriter::create(&out_path).map_err(|e| format!("create {}: {e}", out_path.display()))?;
     let folder = safe_folder_name(&bank.name);
     let mut used = std::collections::HashSet::new();
+    let mut core_plan: Vec<(String, &ExtractedEntry)> = Vec::new();
     let mut ddb_name: Option<String> = None;
     let mut ddi_name: Option<String> = None;
     let mut vvd_name: Option<String> = None;
-    for e in core_files {
-        let lower = e.rel.to_ascii_lowercase();
-        let ext = Path::new(&e.rel)
+    for entry in core_files {
+        let ext = Path::new(&entry.rel)
             .extension()
             .and_then(|s| s.to_str())
             .unwrap_or("")
@@ -1028,34 +1026,29 @@ fn write_bank_archive(
         if !matches!(ext.as_str(), "ddb" | "ddi" | "vvd") {
             continue;
         }
-        let name = unique_entry_name(&e.rel, &mut used);
-        let arc_path = format!("{}/{}", folder, name);
-        zw.add_file(&arc_path, &e.src)
-            .map_err(|er| format!("add {}: {er}", arc_path))?;
+        let name = unique_entry_name(&entry.rel, &mut used);
         match ext.as_str() {
-            "ddb" if ddb_name.is_none() => ddb_name = Some(name),
-            "ddi" if ddi_name.is_none() => ddi_name = Some(name),
-            "vvd" if vvd_name.is_none() => vvd_name = Some(name),
-            _ => {
-                let _ = lower;
-            }
+            "ddb" if ddb_name.is_none() => ddb_name = Some(name.clone()),
+            "ddi" if ddi_name.is_none() => ddi_name = Some(name.clone()),
+            "vvd" if vvd_name.is_none() => vvd_name = Some(name.clone()),
+            _ => {}
         }
+        core_plan.push((name, entry));
     }
     let ddb_name = ddb_name.ok_or_else(|| "missing ddb".to_string())?;
     let ddi_name = ddi_name.ok_or_else(|| "missing ddi".to_string())?;
     let (icon_idx, portrait_idx) = select_artwork(extra_pool);
     let mut selected_names: std::collections::HashMap<usize, String> =
         std::collections::HashMap::new();
+    let mut artwork_plan: Vec<(String, &ExtractedEntry)> = Vec::new();
     for idx in [icon_idx, portrait_idx].into_iter().flatten() {
         if selected_names.contains_key(&idx) {
             continue;
         }
         let candidate = &extra_pool[idx];
         let name = unique_entry_name(&candidate.rel, &mut used);
-        let arc_path = format!("{}/{}", folder, name);
-        zw.add_file(&arc_path, &candidate.src)
-            .map_err(|er| format!("add {}: {er}", arc_path))?;
-        selected_names.insert(idx, name);
+        selected_names.insert(idx, name.clone());
+        artwork_plan.push((name, candidate));
     }
     let icon_name = icon_idx.and_then(|idx| selected_names.get(&idx).cloned());
     let portrait_name = portrait_idx.and_then(|idx| selected_names.get(&idx).cloned());
@@ -1064,11 +1057,10 @@ fn write_bank_archive(
         .filter(|entry| is_audio_attachment(&entry.rel))
         .collect();
     breath_files.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let mut breath_plan: Vec<(String, &ExtractedEntry)> = Vec::new();
     for entry in breath_files {
         let name = unique_entry_name(&entry.rel, &mut used);
-        let arc_path = format!("{}/breaths/{}", folder, name);
-        zw.add_file(&arc_path, &entry.src)
-            .map_err(|er| format!("add {}: {er}", arc_path))?;
+        breath_plan.push((name, entry));
     }
     let json = build_voicebank_json(
         bank,
@@ -1078,11 +1070,43 @@ fn write_bank_archive(
         icon_name.as_deref(),
         portrait_name.as_deref(),
     );
-    let json_path = format!("{}/voicebank.json", folder);
-    zw.add_bytes(&json_path, json.as_bytes())
-        .map_err(|e| e.to_string())?;
-    zw.finish()
-        .map_err(|e| format!("finish {}: {e}", out_path.display()))?;
+    let temp_path = PathBuf::from(format!("{}.tmp", out_path.display()));
+    let result = (|| -> Result<(), String> {
+        let mut writer = TarXzWriter::create(&temp_path, 6)
+            .map_err(|e| format!("create {}: {e}", temp_path.display()))?;
+        let json_path = format!("{}/voicebank.json", folder);
+        writer
+            .add_bytes(&json_path, json.as_bytes())
+            .map_err(|e| format!("add {}: {e}", json_path))?;
+        for (name, entry) in &core_plan {
+            let arc_path = format!("{}/{}", folder, name);
+            writer
+                .add_file(&arc_path, &entry.src)
+                .map_err(|e| format!("add {}: {e}", arc_path))?;
+        }
+        for (name, entry) in &artwork_plan {
+            let arc_path = format!("{}/{}", folder, name);
+            writer
+                .add_file(&arc_path, &entry.src)
+                .map_err(|e| format!("add {}: {e}", arc_path))?;
+        }
+        for (name, entry) in &breath_plan {
+            let arc_path = format!("{}/breaths/{}", folder, name);
+            writer
+                .add_file(&arc_path, &entry.src)
+                .map_err(|e| format!("add {}: {e}", arc_path))?;
+        }
+        writer
+            .finish()
+            .map_err(|e| format!("finish {}: {e}", temp_path.display()))?;
+        fs::rename(&temp_path, &out_path)
+            .map_err(|e| format!("write {}: {e}", out_path.display()))?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result?;
     let out_size = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     println!("      ok: {} ({} bytes)", out_path.display(), out_size);
     Ok(())
@@ -1214,9 +1238,9 @@ fn safe_bank_archive_name(bank: &Bank) -> String {
         }
     };
     if bank.id.is_empty() || bank.name.ends_with(&format!("__{}", bank.id)) {
-        format!("{}.zip", clean(&bank.name))
+        format!("{}.tar.xz", clean(&bank.name))
     } else {
-        format!("{}__{}.zip", clean(&bank.name), clean(&bank.id))
+        format!("{}__{}.tar.xz", clean(&bank.name), clean(&bank.id))
     }
 }
 
@@ -1462,11 +1486,21 @@ mod tests {
         let out = root.join("out");
         fs::create_dir_all(&out).unwrap();
         write_bank_archive(&out, &bank, &core, &extras).unwrap();
-        let archive_path = out.join("RIN_SP__BCNFC323LB2LZCD4.zip");
+        let archive_path = out.join("RIN_SP__BCNFC323LB2LZCD4.tar.xz");
         let file = File::open(&archive_path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_owned())
+        let xz = crate::lzma::XzReader::new(std::io::BufReader::new(file)).unwrap();
+        let mut archive = tar::Archive::new(xz);
+        let names: Vec<String> = archive
+            .entries()
+            .unwrap()
+            .map(|entry| {
+                entry
+                    .unwrap()
+                    .path()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
             .collect();
         assert!(names.contains(&"RIN_SP/voicebank.json".to_string()));
         assert!(names.contains(&"RIN_SP/breaths/RIN_V4X_Power_br01.wav".to_string()));

@@ -1,10 +1,11 @@
 [package]
 name = "freeloid-voicebank-converter"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
-description = "Convert VOCALOID4 and VOCALOID7 voicebank installers into Freeloid-compatible ZIP archives"
+description = "Convert VOCALOID4 and VOCALOID7 voicebank installers into Freeloid-compatible archives"
 
 [dependencies]
 anyhow = "1"
 flate2 = "1"
 zip = { version = "4", default-features = false, features = ["deflate"] }
+tar = { version = "0.4", default-features = false }
