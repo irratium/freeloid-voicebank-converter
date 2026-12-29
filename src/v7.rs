@@ -13,7 +13,7 @@ const FILE_OBFUSCATED: u16 = 0x2;
 const FILE_SPLIT: u16 = 0x1;
 
 pub fn usage() -> &'static str {
-    r#"usage: voicebank-installer-converter v7 [OPTIONS] <voicebank-installer(.exe|.zip)> <output.zip>
+    r#"usage: freeloid-voicebank-converter v7 [OPTIONS] <voicebank-installer(.exe|.zip)> <output.zip>
 
 options:
   --vtmg PATH      VOCALOID7.vtmg timing model (not bundled; required)

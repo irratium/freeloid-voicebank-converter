@@ -87,14 +87,14 @@ fn main() {
 
 fn usage() -> String {
     format!(
-        r#"voicebank-installer-converter {}
-Convert VOCALOID4 and VOCALOID7 voicebank installers into clean ZIP archives.
+        r#"freeloid-voicebank-converter {}
+Convert VOCALOID4 and VOCALOID7 voicebank installers into Freeloid-compatible ZIP archives.
 
 Usage:
-  voicebank-installer-converter v4 [OPTIONS] <INPUT>...
-  voicebank-installer-converter v7 [OPTIONS] <INPUT.exe|zip> <OUTPUT.zip>
+  freeloid-voicebank-converter v4 [OPTIONS] <INPUT>...
+  freeloid-voicebank-converter v7 [OPTIONS] <INPUT.exe|zip> <OUTPUT.zip>
 
-Run `voicebank-installer-converter v4 --help` or `v7 --help` for options.
+Run `freeloid-voicebank-converter v4 --help` or `v7 --help` for options.
 
 Note: VOCALOID7.vtmg is not bundled. Obtain it separately and pass it with
 --vtmg or place it next to the V7 installer.
@@ -173,10 +173,10 @@ fn run_v4(args: &[String]) -> Result<(), String> {
 
 fn v4_usage() -> String {
     format!(
-        r#"voicebank-installer-converter {}
+        r#"freeloid-voicebank-converter {}
 Convert VOCALOID4 voicebank installers into clean per-voicebank ZIP archives.
 
-Usage: voicebank-installer-converter v4 [OPTIONS] <INPUT>...
+Usage: freeloid-voicebank-converter v4 [OPTIONS] <INPUT>...
   <INPUT> can be an installer/archive (.rar/.zip/.7z), an extracted
   installer directory, or a directory containing several archives.
 Options:

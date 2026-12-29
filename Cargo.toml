@@ -1,8 +1,8 @@
 [package]
-name = "voicebank-installer-converter"
-version = "0.2.0"
+name = "freeloid-voicebank-converter"
+version = "0.2.1"
 edition = "2021"
-description = "Convert VOCALOID4 and VOCALOID7 voicebank installers into clean ZIP archives"
+description = "Convert VOCALOID4 and VOCALOID7 voicebank installers into Freeloid-compatible ZIP archives"
 
 [dependencies]
 anyhow = "1"

@@ -1,8 +1,8 @@
-# voicebank-installer-converter
+# Freeloid Voicebank Converter
 
-Converts VOCALOID4 and VOCALOID7 voicebank installers into clean, ready-to-import ZIP archives.
+Converts VOCALOID4 and VOCALOID7 voicebank installers into clean ZIP archives compatible with Freeloid.
 
-## Supported formats
+## Freeloid-compatible formats
 
 ### VOCALOID4 (`v4`)
 
@@ -11,7 +11,7 @@ Converts VOCALOID4 and VOCALOID7 voicebank installers into clean, ready-to-impor
 - `.rar`, `.zip`, and `.7z` archives containing an installer (requires `7z`)
 - Extracted installer directories or directories with multiple installers
 
-One clean ZIP is produced per voicebank:
+One Freeloid-compatible ZIP is produced per voicebank:
 
 ```text
 <VoiceName>__<ID>.zip
@@ -24,14 +24,15 @@ One clean ZIP is produced per voicebank:
 ```
 
 - `name` and `id` come from `.vvd` (`VOICENAME` / `VOICEIDSTR`), with filename/folder fallbacks.
+- `voicebank.json` tells Freeloid the bank name, ID, files, and artwork paths.
 - Only voicebank files, selected artwork, and `voicebank.json` are included.
 
 ### VOCALOID7 (`v7`)
 
 - InstallShield voicebank installers (`.exe` or `.zip` containing the installer)
-- Extracts the `.vmanifest` voicebank folder, skips installer banners, rewrites `TModelName` to `VOCALOID7`
+- Extracts the `.vmanifest` voicebank folder, skips installer banners, and rewrites `TModelName` to `VOCALOID7`
 - Generates `character.txt` and `character.yaml` for Freeloid
-- Produces one self-contained ZIP:
+- Produces one self-contained Freeloid-compatible ZIP:
 
 ```text
 <folder>/
@@ -64,8 +65,8 @@ cargo build --release --offline
 ## Usage
 
 ```bash
-voicebank-installer-converter v4 [OPTIONS] <INPUT>...
-voicebank-installer-converter v7 [OPTIONS] <INPUT.exe|zip> <OUTPUT.zip>
+freeloid-voicebank-converter v4 [OPTIONS] <INPUT>...
+freeloid-voicebank-converter v7 [OPTIONS] <INPUT.exe|zip> <OUTPUT.zip>
 ```
 
 V4 options:
