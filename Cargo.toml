@@ -1,0 +1,7 @@
+[package]
+name = "voicebank-installer-converter"
+version = "0.1.0"
+edition = "2021"
+description = "Convert VOCALOID4 voicebank installers into per-voicebank archives"
+
+[dependencies]
