@@ -4,6 +4,7 @@ mod freearc;
 mod json;
 mod lzma;
 mod sha256;
+mod v7;
 mod zipw;
 
 use std::fs::{self, File};
@@ -64,24 +65,64 @@ struct ExtractedEntry {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    if args.len() < 2 || args.iter().any(|a| a == "-h" || a == "--help") {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
+        eprintln!("{}", usage());
+        std::process::exit(2);
+    }
+    let result = match args[0].as_str() {
+        "-h" | "--help" => {
+            print!("{}", usage());
+            return;
+        }
+        "v4" => run_v4(&args[1..]),
+        "v7" => v7::run(&args[1..]).map_err(|error| format!("{error:#}")),
+        other => Err(format!("unknown subcommand '{other}'\n\n{}", usage())),
+    };
+    if let Err(error) = result {
+        eprintln!("error: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn usage() -> String {
+    format!(
+        r#"voicebank-installer-converter {}
+Convert VOCALOID4 and VOCALOID7 voicebank installers into clean ZIP archives.
+
+Usage:
+  voicebank-installer-converter v4 [OPTIONS] <INPUT>...
+  voicebank-installer-converter v7 [OPTIONS] <INPUT.exe|zip> <OUTPUT.zip>
+
+Run `voicebank-installer-converter v4 --help` or `v7 --help` for options.
+
+Note: VOCALOID7.vtmg is not bundled. Obtain it separately and pass it with
+--vtmg or place it next to the V7 installer.
+"#,
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn run_v4(args: &[String]) -> Result<(), String> {
+    if args.iter().any(|a| a == "-h" || a == "--help") {
         print_usage();
-        std::process::exit(if args.len() < 2 { 2 } else { 0 });
+        return Ok(());
+    }
+    if args.is_empty() {
+        return Err("no input given\n\nRun `v4 --help` for usage.".into());
     }
     let mut out_dir = PathBuf::from("voicebank_archives");
     let mut keep_temp = false;
     let mut seven_zip = "7z".to_string();
     let mut innoextract: Option<String> = None;
     let mut inputs: Vec<String> = Vec::new();
-    let mut i = 1usize;
+    let mut i = 0usize;
     while i < args.len() {
         match args[i].as_str() {
             "-o" | "--out" => {
                 i += 1;
                 if i >= args.len() {
-                    eprintln!("missing value for --out");
-                    std::process::exit(2);
+                    return Err("missing value for --out".into());
                 }
                 out_dir = PathBuf::from(&args[i]);
             }
@@ -89,35 +130,28 @@ fn main() {
             "--7z" => {
                 i += 1;
                 if i >= args.len() {
-                    eprintln!("missing value for --7z");
-                    std::process::exit(2);
+                    return Err("missing value for --7z".into());
                 }
                 seven_zip = args[i].clone();
             }
             "--innoextract" => {
                 i += 1;
                 if i >= args.len() {
-                    eprintln!("missing value for --innoextract");
-                    std::process::exit(2);
+                    return Err("missing value for --innoextract".into());
                 }
                 innoextract = Some(args[i].clone());
             }
             s if s.starts_with('-') => {
-                eprintln!("unknown option: {s}");
-                std::process::exit(2);
+                return Err(format!("unknown option: {s}\n\n{}", v4_usage()));
             }
             s => inputs.push(s.to_string()),
         }
         i += 1;
     }
     if inputs.is_empty() {
-        eprintln!("no input given");
-        std::process::exit(2);
+        return Err("no input given".into());
     }
-    fs::create_dir_all(&out_dir).unwrap_or_else(|e| {
-        eprintln!("mkdir {}: {e}", out_dir.display());
-        std::process::exit(1);
-    });
+    fs::create_dir_all(&out_dir).map_err(|e| format!("mkdir {}: {e}", out_dir.display()))?;
     let opts = Options {
         out_dir,
         keep_temp,
@@ -132,23 +166,31 @@ fn main() {
         }
     }
     if failed {
-        std::process::exit(1);
+        return Err("one or more inputs failed".into());
     }
+    Ok(())
+}
+
+fn v4_usage() -> String {
+    format!(
+        r#"voicebank-installer-converter {}
+Convert VOCALOID4 voicebank installers into clean per-voicebank ZIP archives.
+
+Usage: voicebank-installer-converter v4 [OPTIONS] <INPUT>...
+  <INPUT> can be an installer/archive (.rar/.zip/.7z), an extracted
+  installer directory, or a directory containing several archives.
+Options:
+  -o, --out <DIR>        output directory (default: ./voicebank_archives)
+  --keep-temp            keep temporary extraction directories
+  --7z <PATH>            path to 7z executable (default: 7z)
+  --innoextract <PATH>   innoextract executable for Inno Setup payload installers
+"#,
+        env!("CARGO_PKG_VERSION")
+    )
 }
 
 fn print_usage() {
-    println!("voicebank-installer-converter 0.1.0");
-    println!("Convert VOCALOID4 voicebank installers (Inno wrapper + FreeArc setup.bin)");
-    println!("into per-voicebank .zip archives with manifest and auxiliary files.");
-    println!();
-    println!("Usage: voicebank-installer-converter [OPTIONS] <INPUT>...");
-    println!("  <INPUT> can be an installer/archive (.rar/.zip/.7z), an extracted");
-    println!("  installer directory, or a directory containing several archives.");
-    println!("Options:");
-    println!("  -o, --out <DIR>        output directory (default: ./voicebank_archives)");
-    println!("  --keep-temp            keep temporary extraction directories");
-    println!("  --7z <PATH>            path to 7z executable (default: 7z)");
-    println!("  --innoextract <PATH>   innoextract executable for Inno Setup payload installers");
+    print!("{}", v4_usage());
 }
 
 fn process_input(input: &str, opts: &Options) -> Result<(), String> {

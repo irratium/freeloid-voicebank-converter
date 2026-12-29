@@ -1,7 +1,10 @@
 [package]
 name = "voicebank-installer-converter"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Convert VOCALOID4 voicebank installers into per-voicebank archives"
+description = "Convert VOCALOID4 and VOCALOID7 voicebank installers into clean ZIP archives"
 
 [dependencies]
+anyhow = "1"
+flate2 = "1"
+zip = { version = "4", default-features = false, features = ["deflate"] }

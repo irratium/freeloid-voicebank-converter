@@ -1,18 +1,17 @@
 # voicebank-installer-converter
 
-Converts VOCALOID4 voicebank installers into clean, ready-to-import ZIP archives.
+Converts VOCALOID4 and VOCALOID7 voicebank installers into clean, ready-to-import ZIP archives.
 
-## Supported inputs
+## Supported formats
 
-- VOCALOID4 FreeArc bundles (`setup.bin` + installer/wrapper files)
+### VOCALOID4 (`v4`)
+
+- FreeArc bundles (`setup.bin` + installer/wrapper files)
 - Inno Setup payload installers (requires `innoextract`)
 - `.rar`, `.zip`, and `.7z` archives containing an installer (requires `7z`)
-- Extracted installer directories
-- Directories containing multiple installers/archives
+- Extracted installer directories or directories with multiple installers
 
-A single installer may contain multiple voicebanks; one ZIP is produced per voicebank.
-
-## Output format
+One clean ZIP is produced per voicebank:
 
 ```text
 <VoiceName>__<ID>.zip
@@ -24,34 +23,37 @@ A single installer may contain multiple voicebanks; one ZIP is produced per voic
     └── optional icon/portrait images
 ```
 
-Only voicebank files, selected artwork, and `voicebank.json` are included. Installer junk such as `extras/tmp`, readmes, and license files is omitted.
+- `name` and `id` come from `.vvd` (`VOICENAME` / `VOICEIDSTR`), with filename/folder fallbacks.
+- Only voicebank files, selected artwork, and `voicebank.json` are included.
 
-`voicebank.json`:
+### VOCALOID7 (`v7`)
 
-```json
-{
-  "format": "vocaloid4-voicebank",
-  "format_version": 1,
-  "name": "RIN_SP",
-  "id": "BCNFC323LB2LZCD4",
-  "ddb": "CV_RIN.ddb",
-  "ddi": "CV_RIN.ddi",
-  "vvd": "CV_RIN.vvd",
-  "icon": "wizard_image.bmp",
-  "portrait": "wizard_image.bmp"
-}
+- InstallShield voicebank installers (`.exe` or `.zip` containing the installer)
+- Extracts the `.vmanifest` voicebank folder, skips installer banners, rewrites `TModelName` to `VOCALOID7`
+- Generates `character.txt` and `character.yaml` for Freeloid
+- Produces one self-contained ZIP:
+
+```text
+<folder>/
+  <manifest>.vmanifest
+  VOCALOID7.vtmg
+  *.vtb2 / *.vpit
+  character.txt
+  character.yaml
+  icons/portraits/style presets if present
 ```
 
-- `name` and `id` are read from `.vvd` (`VOICENAME` / `VOICEIDSTR`), with filename/directory fallbacks.
-- `icon` and `portrait` point to artwork found in the installer when available. If only one image is found, it is used for both fields.
-- ZIP entries are stored uncompressed for speed and to preserve the original files bit-for-bit.
+> **VOCALOID7.vtmg is not included in this repository or in release binaries.**
+> Obtain it separately from your own VOCALOID7 installation/data, then pass it with
+> `--vtmg /path/to/VOCALOID7.vtmg`, set `VOCALOID7_VTMG`, or place
+> `VOCALOID7.vtmg` next to the V7 installer.
 
 ## Requirements
 
 - Rust toolchain (`cargo`)
-- `liblzma`
-- `7z` in `PATH` for outer `.rar`/`.zip`/`.7z` archives (optional if inputs are already extracted)
-- `innoextract` for Inno Setup payload installers
+- `liblzma` (Linux package such as `xz` / `xz-devel`)
+- `7z` in `PATH` for V4 outer `.rar`/`.zip`/`.7z` inputs
+- `innoextract` for V4 Inno Setup payload installers
 
 ## Build
 
@@ -62,18 +64,24 @@ cargo build --release --offline
 ## Usage
 
 ```bash
-voicebank-installer-converter -o out /path/to/installer_or_archive
-voicebank-installer-converter -o out /path/to/extracted_installer_dir
+voicebank-installer-converter v4 [OPTIONS] <INPUT>...
+voicebank-installer-converter v7 [OPTIONS] <INPUT.exe|zip> <OUTPUT.zip>
 ```
 
-Options:
+V4 options:
 
 - `-o, --out <DIR>` — output directory (default: `./voicebank_archives`)
 - `--keep-temp` — keep temporary directories for debugging
 - `--7z <PATH>` — path to `7z`
 - `--innoextract <PATH>` — path to `innoextract`
 
+V7 options:
+
+- `--vtmg <PATH>` — `VOCALOID7.vtmg` timing model (required; see note above)
+- `--folder <NAME>` — top-level folder inside the ZIP (default: voicebank folder)
+- `--list` — list voicebank files without writing a ZIP
+
 ## Limitations
 
-- InstallShield, MSI, and CAB packages are not supported.
-- Unsupported FreeArc compression methods fail with an explicit error.
+- V4: InstallShield/MSI/CAB packages and unsupported FreeArc compression methods are rejected with an explicit error.
+- V7: split or obfuscated InstallShield files are not supported.
